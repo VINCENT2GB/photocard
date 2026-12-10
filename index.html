@@ -1,0 +1,749 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+<title>PhotoCard</title>
+
+<script src="https://cdn.jsdelivr.net/npm/exifr/dist/lite.umd.js"></script>
+
+<style>
+
+body {
+    font-family: "Segoe UI", sans-serif;
+    text-align: center;
+    background: #f5f5f5;
+    margin: 0;
+    padding: 10px;
+    transition: background 0.2s ease;
+}
+
+h1 {
+    margin: 5px 0;
+    font-size: 2rem;
+}
+
+.controls {
+    margin-bottom: 10px;
+}
+
+select {
+    padding: 6px 10px;
+    font-size: 15px;
+}
+
+#dropArea {
+
+    width: 600px;
+    max-width: 90%;
+
+    height: 110px;
+
+    margin: 10px auto;
+
+    border: 3px dashed #999;
+    border-radius: 12px;
+
+    background: white;
+
+    display: flex;
+
+    align-items: center;
+    justify-content: center;
+
+    text-align: center;
+
+    font-size: 18px;
+
+    color: #666;
+
+    cursor: pointer;
+
+    transition: 0.2s;
+}
+
+#dropArea.dragover {
+
+    border-color: #0078d7;
+    background: #eef6ff;
+    color: #0078d7;
+}
+
+.notice {
+
+    margin: 6px 0 10px 0;
+
+    font-size: 13px;
+
+    color: #666;
+
+    line-height: 1.5;
+}
+
+#fileInput {
+    display: none;
+}
+
+#canvasContainer {
+
+    width: 100%;
+
+    display: flex;
+
+    justify-content: center;
+
+    margin-top: 10px;
+}
+
+canvas {
+    max-width: 90vw;
+    max-height: 50vh;
+    width: auto;
+    height: auto;
+    display: block;
+    border: 1px solid #ddd;
+    background: white;
+    box-shadow:
+        0 4px 12px rgba(0,0,0,.10);
+}
+
+body.theme-dark canvas,
+body.theme-black-polaroid canvas {
+    border-color: #111;
+    box-shadow: 0 6px 18px rgba(0,0,0,.38);
+}
+
+button {
+
+    margin-top: 12px;
+
+    padding: 12px 24px;
+
+    font-size: 16px;
+
+    border: none;
+
+    border-radius: 8px;
+
+    background: #0078d7;
+
+    color: white;
+
+    cursor: pointer;
+}
+
+button:hover {
+    background: #005fa3;
+}
+
+</style>
+</head>
+<body>
+
+<h1>PhotoCard</h1>
+
+<div class="controls">
+
+    <label for="fontSelect">
+        フォント：
+    </label>
+
+    <select id="fontSelect">
+
+        <option value="Segoe UI">
+            Segoe UI
+        </option>
+
+        <option value="Yu Gothic UI">
+            Yu Gothic UI
+        </option>
+
+        <option value="Meiryo">
+            Meiryo
+        </option>
+
+        <option value="BIZ UDPGothic">
+            BIZ UDPゴシック
+        </option>
+
+        <option value="Yu Mincho">
+            游明朝
+        </option>
+
+        <option value="Georgia">
+            Georgia
+        </option>
+
+    </select>
+
+    <label for="themeSelect">
+        テーマ：
+    </label>
+
+    <select id="themeSelect">
+        <option value="simple">シンプル</option>
+        <option value="polaroid">ポラロイド風</option>
+        <option value="dark">ダーク</option>
+        <option value="black-polaroid">ブラックポラロイド風</option>
+    </select>
+
+</div>
+
+<div id="dropArea">
+    📸 写真をドラッグ＆ドロップ<br>
+    またはクリックして選択
+</div>
+
+<div class="notice">
+    画像はアップロードされません。<br>
+    すべての処理はブラウザ内で実行されます。
+</div>
+
+<input
+    type="file"
+    id="fileInput"
+    accept="image/*"
+>
+
+<div id="canvasContainer">
+    <canvas id="canvas"></canvas>
+</div>
+
+<button id="downloadBtn">
+    PNG保存
+</button>
+
+<script>
+
+const dropArea =
+    document.getElementById("dropArea");
+
+const fileInput =
+    document.getElementById("fileInput");
+
+const fontSelect =
+    document.getElementById("fontSelect");
+
+const themeSelect =
+    document.getElementById("themeSelect");
+
+const canvas =
+    document.getElementById("canvas");
+
+const ctx =
+    canvas.getContext("2d");
+
+let currentFile = null;
+let cachedImage = null;
+let cachedExif = null;
+let cachedLoadedFile = null;
+
+document.body.classList.add("theme-simple");
+
+
+// フォント変更時再描画
+
+fontSelect.addEventListener(
+    "change",
+    () => {
+        redrawCard();
+    }
+);
+
+
+// テーマ変更時再描画
+
+themeSelect.addEventListener(
+    "change",
+    () => {
+
+        document.body.classList.remove(
+            "theme-simple",
+            "theme-polaroid",
+            "theme-dark",
+            "theme-black-polaroid"
+        );
+
+        document.body.classList.add(
+            `theme-${themeSelect.value}`
+        );
+
+        redrawCard();
+    }
+);
+
+
+// クリック選択
+
+dropArea.addEventListener(
+    "click",
+    () => fileInput.click()
+);
+
+
+// ファイル選択
+
+fileInput.addEventListener(
+    "change",
+    (e) => {
+
+        const file =
+            e.target.files[0];
+
+        if (file) {
+
+            currentFile = file;
+
+            loadImage(file);
+        }
+    }
+);
+
+
+// ドラッグオーバー
+
+dropArea.addEventListener(
+    "dragover",
+    (e) => {
+
+        e.preventDefault();
+
+        dropArea.classList.add(
+            "dragover"
+        );
+    }
+);
+
+
+// ドラッグ離脱
+
+dropArea.addEventListener(
+    "dragleave",
+    () => {
+
+        dropArea.classList.remove(
+            "dragover"
+        );
+    }
+);
+
+
+// ドロップ
+
+dropArea.addEventListener(
+    "drop",
+    (e) => {
+
+        e.preventDefault();
+
+        dropArea.classList.remove(
+            "dragover"
+        );
+
+        const file =
+            e.dataTransfer.files[0];
+
+        if (file) {
+
+            currentFile = file;
+
+            loadImage(file);
+        }
+    }
+);
+
+
+// 描画処理
+
+async function loadImage(file) {
+    if (cachedLoadedFile === file &&
+        cachedImage) {
+        redrawCard();
+        return;
+    }
+
+    cachedLoadedFile =
+        file;
+
+    let exif = {};
+
+    try {
+        exif =
+            await exifr.parse(file) || {};
+    } catch (error) {
+        exif = {};
+    }
+
+    if (currentFile !== file) {
+        return;
+    }
+
+    const img =
+        new Image();
+
+    img.onload = () => {
+        if (currentFile !== file) {
+            URL.revokeObjectURL(img.src);
+            return;
+        }
+
+        cachedImage = img;
+        cachedExif = exif;
+        URL.revokeObjectURL(img.src);
+        redrawCard();
+    };
+
+    img.src =
+        URL.createObjectURL(file);
+}
+
+
+function redrawCard() {
+
+    if (!cachedImage) {
+        return;
+    }
+
+    const img =
+        cachedImage;
+
+    const exif =
+        cachedExif || {};
+
+    const selectedFont =
+        fontSelect.value;
+
+    const selectedTheme =
+        themeSelect.value;
+
+    const camera =
+        exif.Model || "Unknown Camera";
+
+    const focal =
+        exif.FocalLength != null
+            ? exif.FocalLength
+            : "-";
+
+    const fnum =
+        exif.FNumber != null
+            ? exif.FNumber
+            : "-";
+
+    const iso =
+        exif.ISO != null
+            ? exif.ISO
+            : "-";
+
+    let shutter = "-";
+
+    if (exif.ExposureTime) {
+        if (exif.ExposureTime < 1) {
+            shutter =
+                "1/" +
+                Math.round(1 / exif.ExposureTime) +
+                "s";
+        } else {
+            shutter =
+                exif.ExposureTime +
+                "s";
+        }
+    }
+
+    const formatNumber =
+        (value) => {
+            if (value == null ||
+                value === "-" ||
+                Number.isNaN(Number(value))) {
+                return "-";
+            }
+
+            const number =
+                Number(value);
+
+            return Number.isInteger(number)
+                ? String(number)
+                : number.toFixed(1);
+        };
+
+    const photoInfo =
+        `${formatNumber(focal)}mm   f/${formatNumber(fnum)}   ${shutter}   ISO${formatNumber(iso)}`;
+
+    ctx.clearRect(
+        0,
+        0,
+        canvas.width,
+        canvas.height
+    );
+
+    if (selectedTheme === "polaroid" ||
+        selectedTheme === "black-polaroid") {
+
+        const sideMargin =
+            Math.round(img.width * 0.04);
+
+        const topMargin =
+            Math.round(img.height * 0.035);
+
+        const bottomMargin =
+            Math.round(img.height * 0.20);
+
+        canvas.width =
+            img.width + sideMargin * 2;
+
+        canvas.height =
+            img.height + topMargin + bottomMargin;
+
+        ctx.fillStyle =
+            selectedTheme === "black-polaroid"
+                ? "#111111"
+                : "#ffffff";
+
+        ctx.fillRect(
+            0,
+            0,
+            canvas.width,
+            canvas.height
+        );
+
+        ctx.drawImage(
+            img,
+            sideMargin,
+            topMargin
+        );
+
+        const bottomTop =
+            topMargin + img.height;
+
+        ctx.textAlign =
+            "center";
+
+        if (selectedTheme === "black-polaroid") {
+
+            ctx.fillStyle =
+                "#ffffff";
+
+            ctx.font =
+                `bold ${
+                    Math.max(
+                        12,
+                        Math.round(
+                            bottomMargin * 0.18
+                        )
+                    )
+                }px "${selectedFont}"`;
+
+            ctx.fillText(
+                camera,
+                canvas.width / 2,
+                bottomTop +
+                bottomMargin * 0.38
+            );
+
+            ctx.fillStyle =
+                "#ffffff";
+
+            ctx.font =
+                `${
+                    Math.max(
+                        10,
+                        Math.round(
+                            bottomMargin * 0.12
+                        )
+                    )
+                }px "${selectedFont}"`;
+
+            ctx.fillText(
+                photoInfo,
+                canvas.width / 2,
+                bottomTop +
+                bottomMargin * 0.68
+            );
+
+        } else {
+
+            ctx.fillStyle =
+                "#222222";
+
+            ctx.font =
+                `bold ${
+                    Math.max(
+                        12,
+                        Math.round(
+                            bottomMargin * 0.22
+                        )
+                    )
+                }px "${selectedFont}"`;
+
+            ctx.fillText(
+                camera,
+                canvas.width / 2,
+                bottomTop +
+                bottomMargin * 0.38
+            );
+
+            ctx.fillStyle =
+                "#666666";
+
+            ctx.font =
+                `${
+                    Math.max(
+                        10,
+                        Math.round(
+                            bottomMargin * 0.13
+                        )
+                    )
+                }px "${selectedFont}"`;
+
+            ctx.fillText(
+                photoInfo,
+                canvas.width / 2,
+                bottomTop +
+                bottomMargin * 0.70
+            );
+        }
+
+    } else {
+
+        const isDark =
+            selectedTheme === "dark";
+
+        const infoHeight =
+            Math.round(
+                img.height * 0.18
+            );
+
+        canvas.width =
+            img.width;
+
+        canvas.height =
+            img.height + infoHeight;
+
+        ctx.fillStyle =
+            "#111111";
+
+        ctx.fillRect(
+            0,
+            0,
+            canvas.width,
+            canvas.height
+        );
+
+        ctx.drawImage(
+            img,
+            0,
+            0
+        );
+
+        ctx.fillStyle =
+            isDark
+                ? "#111111"
+                : "#ffffff";
+
+        ctx.fillRect(
+            0,
+            img.height,
+            canvas.width,
+            infoHeight
+        );
+
+        ctx.textAlign =
+            "center";
+
+        ctx.fillStyle =
+            isDark
+                ? "#ffffff"
+                : "#222222";
+
+        ctx.font =
+            `bold ${
+                Math.round(
+                    infoHeight * 0.22
+                )
+            }px "${selectedFont}"`;
+
+        ctx.fillText(
+            camera,
+            canvas.width / 2,
+            img.height +
+            infoHeight * 0.42
+        );
+
+        ctx.fillStyle =
+            isDark
+                ? "#ffffff"
+                : "#666666";
+
+        ctx.font =
+            `${
+                Math.round(
+                    infoHeight * 0.12
+                )
+            }px "${selectedFont}"`;
+
+        ctx.fillText(
+            photoInfo,
+            canvas.width / 2,
+            img.height +
+            infoHeight * 0.72
+        );
+    }
+}
+
+
+// PNG保存
+
+document
+.getElementById("downloadBtn")
+.addEventListener(
+    "click",
+    () => {
+        if (!cachedImage) {
+            return;
+        }
+
+        canvas.toBlob(
+            (blob) => {
+                if (!blob) {
+                    return;
+                }
+
+                const link =
+                    document.createElement("a");
+
+                let baseName =
+                    "photocard";
+
+                if (currentFile &&
+                    currentFile.name) {
+                    baseName =
+                        currentFile.name
+                            .replace(/\.[^.]+$/, "")
+                            .trim() ||
+                        "photocard";
+                }
+
+                link.download =
+                    `${baseName}_photocard.png`;
+
+                link.href =
+                    URL.createObjectURL(blob);
+
+                link.click();
+
+                setTimeout(
+                    () => URL.revokeObjectURL(
+                        link.href
+                    ),
+                    1000
+                );
+            },
+            "image/png"
+        );
+    }
+);
+
+</script>
+
+</body>
+</html>
