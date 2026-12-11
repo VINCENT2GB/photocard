@@ -6,15 +6,10 @@
 
 <title>PhotoCard</title>
 
-<script src="https://cdn.jsdelivr.net/npm/exifr/dist/lite.umd.js"></script>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;700&family=Montserrat:wght@400;700&family=Noto+Sans+JP:wght@400;700&family=Noto+Serif+JP:wght@400;700&family=Poppins:wght@400;700&family=Roboto:wght@400;700&display=swap" rel="stylesheet">
-
 <style>
 
 body {
-    font-family: "Inter", sans-serif;
+    font-family: "Segoe UI", "Yu Gothic UI", "Meiryo", sans-serif;
     text-align: center;
     background: #f5f5f5;
     margin: 0;
@@ -201,21 +196,6 @@ button:hover {
 
 <div class="controls">
     <div class="control-row">
-        <label for="fontSelect">
-            フォント：
-        </label>
-
-        <select id="fontSelect">
-            <option value="Inter" selected>Inter</option>
-            <option value="Roboto">Roboto</option>
-            <option value="Noto Sans JP">Noto Sans JP</option>
-            <option value="Montserrat">Montserrat</option>
-            <option value="Poppins">Poppins</option>
-            <option value="Noto Serif JP">Noto Serif JP</option>
-        </select>
-    </div>
-
-    <div class="control-row">
         <label for="themeSelect">
             テーマ：
         </label>
@@ -251,7 +231,8 @@ button:hover {
 
 <div class="notice">
     画像はアップロードされません。<br>
-    すべての処理はブラウザ内で実行されます。
+    すべての処理はブラウザ内で実行されます。<br>
+    JPEGのみ対応です。
 </div>
 
 <input
@@ -276,9 +257,6 @@ const dropArea =
 const fileInput =
     document.getElementById("fileInput");
 
-const fontSelect =
-    document.getElementById("fontSelect");
-
 const themeSelect =
     document.getElementById("themeSelect");
 
@@ -300,39 +278,6 @@ let cachedExif = null;
 let cachedLoadedFile = null;
 
 document.body.classList.add("theme-simple");
-
-
-// フォント変更時再描画
-
-fontSelect.addEventListener(
-    "change",
-    () => {
-        const selectedFont =
-            fontSelect.value;
-
-        if (document.fonts &&
-            document.fonts.load) {
-            Promise.all([
-                document.fonts.load(
-                    `400 16px "${selectedFont}"`
-                ),
-                document.fonts.load(
-                    `700 16px "${selectedFont}"`
-                )
-            ])
-                .then(redrawCard)
-                .catch(redrawCard);
-        } else {
-            redrawCard();
-        }
-    }
-);
-
-if (document.fonts &&
-    document.fonts.ready) {
-    document.fonts.ready.then(redrawCard);
-}
-
 
 // テーマ変更時再描画
 
@@ -452,6 +397,218 @@ dropArea.addEventListener(
 );
 
 
+// 画像内のJPEG EXIFから必要な情報をブラウザ内で読む
+
+async function parseExif(file) {
+    const buffer =
+        await file.arrayBuffer();
+    const view =
+        new DataView(buffer);
+
+    if (view.byteLength < 12 ||
+        view.getUint16(0) !== 0xffd8) {
+        return {};
+    }
+
+    let offset = 2;
+    let tiffOffset = -1;
+
+    while (offset + 4 <= view.byteLength) {
+        if (view.getUint8(offset) !== 0xff) {
+            break;
+        }
+
+        const marker =
+            view.getUint16(offset);
+
+        if (marker === 0xffda ||
+            marker === 0xffd9) {
+            break;
+        }
+
+        if (marker === 0xffe1) {
+            const segmentLength =
+                view.getUint16(offset + 2);
+            const payloadOffset =
+                offset + 4;
+
+            if (payloadOffset + 6 <= view.byteLength &&
+                view.getUint8(payloadOffset) === 0x45 &&
+                view.getUint8(payloadOffset + 1) === 0x78 &&
+                view.getUint8(payloadOffset + 2) === 0x69 &&
+                view.getUint8(payloadOffset + 3) === 0x66 &&
+                view.getUint16(payloadOffset + 4) === 0) {
+                tiffOffset =
+                    payloadOffset + 6;
+                break;
+            }
+
+            offset +=
+                segmentLength + 2;
+            continue;
+        }
+
+        if (offset + 4 > view.byteLength) {
+            break;
+        }
+
+        offset +=
+            view.getUint16(offset + 2) + 2;
+    }
+
+    if (tiffOffset < 0 ||
+        tiffOffset + 8 > view.byteLength) {
+        return {};
+    }
+
+    const littleEndian =
+        view.getUint16(tiffOffset) === 0x4949;
+    const getUint16 =
+        (position) =>
+            view.getUint16(
+                position,
+                littleEndian
+            );
+    const getUint32 =
+        (position) =>
+            view.getUint32(
+                position,
+                littleEndian
+            );
+
+    if (getUint16(tiffOffset) === 0x4949 ||
+        getUint16(tiffOffset) === 0x4d4d) {
+        // TIFF header validation below
+    } else {
+        return {};
+    }
+
+    const readIfd =
+        (ifdOffset) => {
+            const absoluteIfd =
+                tiffOffset + ifdOffset;
+            if (absoluteIfd + 2 > view.byteLength) {
+                return [];
+            }
+
+            const count =
+                getUint16(absoluteIfd);
+            const entries = [];
+
+            for (let i = 0;
+                i < count;
+                i++) {
+                const entryOffset =
+                    absoluteIfd + 2 + i * 12;
+                if (entryOffset + 12 > view.byteLength) {
+                    break;
+                }
+
+                entries.push({
+                    tag:
+                        getUint16(entryOffset),
+                    type:
+                        getUint16(entryOffset + 2),
+                    count:
+                        getUint32(entryOffset + 4),
+                    valueOffset:
+                        entryOffset + 8
+                });
+            }
+
+            return entries;
+        };
+
+    const readValue =
+        (entry) => {
+            const typeSizes =
+                [0, 1, 1, 2, 4, 8, 1, 1, 2, 4, 8, 4, 8];
+            const size =
+                (typeSizes[entry.type] || 1) *
+                entry.count;
+            const valueOffset =
+                size <= 4
+                    ? entry.valueOffset
+                    : tiffOffset +
+                    getUint32(entry.valueOffset);
+
+            if (valueOffset < 0 ||
+                valueOffset + size > view.byteLength) {
+                return null;
+            }
+
+            if (entry.type === 2) {
+                let text = "";
+                for (let i = 0;
+                    i < entry.count;
+                    i++) {
+                    const code =
+                        view.getUint8(
+                            valueOffset + i
+                        );
+                    if (code === 0) {
+                        break;
+                    }
+                    text +=
+                        String.fromCharCode(code);
+                }
+                return text.trim();
+            }
+
+            if (entry.type === 3) {
+                return getUint16(valueOffset);
+            }
+
+            if (entry.type === 4) {
+                return getUint32(valueOffset);
+            }
+
+            if (entry.type === 5) {
+                const numerator =
+                    getUint32(valueOffset);
+                const denominator =
+                    getUint32(valueOffset + 4);
+                return denominator
+                    ? numerator / denominator
+                    : null;
+            }
+
+            return null;
+        };
+
+    const ifd0 =
+        readIfd(getUint32(tiffOffset + 4));
+    const tags =
+        {};
+
+    ifd0.forEach((entry) => {
+        tags[entry.tag] =
+            readValue(entry);
+    });
+
+    let exifTags = {};
+    if (tags[0x8769] != null) {
+        exifTags = {};
+        readIfd(tags[0x8769]).forEach((entry) => {
+            exifTags[entry.tag] =
+                readValue(entry);
+        });
+    }
+
+    return {
+        Model:
+            tags[0x0110] || undefined,
+        FocalLength:
+            exifTags[0x920a] ?? undefined,
+        FNumber:
+            exifTags[0x829d] ?? undefined,
+        ExposureTime:
+            exifTags[0x829a] ?? undefined,
+        ISO:
+            exifTags[0x8827] ?? undefined
+    };
+}
+
 // 描画処理
 
 async function loadImage(file) {
@@ -468,7 +625,7 @@ async function loadImage(file) {
 
     try {
         exif =
-            await exifr.parse(file) || {};
+            await parseExif(file);
     } catch (error) {
         exif = {};
     }
@@ -510,9 +667,6 @@ function redrawCard() {
 
     const exif =
         cachedExif || {};
-
-    const selectedFont =
-        fontSelect.value;
 
     const selectedTheme =
         themeSelect.value;
@@ -581,7 +735,7 @@ function redrawCard() {
                 ctx.fillStyle =
                     cameraColor;
                 ctx.font =
-                    `bold ${cameraFontSize}px "${selectedFont}"`;
+                    `bold ${cameraFontSize}px "Segoe UI", "Yu Gothic UI", "Meiryo", sans-serif`;
                 ctx.textAlign =
                     "center";
                 ctx.fillText(
@@ -596,7 +750,7 @@ function redrawCard() {
                 cameraFontSize;
 
             ctx.font =
-                `400 ${shotFontSize}px "${selectedFont}"`;
+                `400 ${shotFontSize}px "Segoe UI", "Yu Gothic UI", "Meiryo", sans-serif`;
             const shotText =
                 "Shot on";
             const shotWidth =
@@ -610,7 +764,7 @@ function redrawCard() {
                 );
 
             ctx.font =
-                `bold ${cameraFontSize}px "${selectedFont}"`;
+                `bold ${cameraFontSize}px "Segoe UI", "Yu Gothic UI", "Meiryo", sans-serif`;
             const cameraWidth =
                 ctx.measureText(camera).width;
             const totalWidth =
@@ -626,7 +780,7 @@ function redrawCard() {
             ctx.fillStyle =
                 infoColor;
             ctx.font =
-                `400 ${shotFontSize}px "${selectedFont}"`;
+                `400 ${shotFontSize}px "Segoe UI", "Yu Gothic UI", "Meiryo", sans-serif`;
             ctx.fillText(
                 shotText,
                 x,
@@ -640,7 +794,7 @@ function redrawCard() {
             ctx.fillStyle =
                 cameraColor;
             ctx.font =
-                `bold ${cameraFontSize}px "${selectedFont}"`;
+                `bold ${cameraFontSize}px "Segoe UI", "Yu Gothic UI", "Meiryo", sans-serif`;
             ctx.fillText(
                 camera,
                 x,
@@ -665,7 +819,7 @@ function redrawCard() {
             Math.round(img.width * 0.04);
 
         const topMargin =
-            Math.round(img.height * 0.035);
+            sideMargin;
 
         const bottomMargin =
             Math.round(img.height * 0.20);
@@ -713,7 +867,7 @@ function redrawCard() {
                             bottomMargin * 0.17
                         )
                     )
-                }px "${selectedFont}"`;
+                }px "Segoe UI", "Yu Gothic UI", "Meiryo", sans-serif`;
 
             const cameraFontSize =
                 Math.max(
@@ -743,7 +897,7 @@ function redrawCard() {
                             bottomMargin * 0.12
                         )
                     )
-                }px "${selectedFont}"`;
+                }px "Segoe UI", "Yu Gothic UI", "Meiryo", sans-serif`;
 
             ctx.fillText(
                 photoInfo,
@@ -765,7 +919,7 @@ function redrawCard() {
                             bottomMargin * 0.17
                         )
                     )
-                }px "${selectedFont}"`;
+                }px "Segoe UI", "Yu Gothic UI", "Meiryo", sans-serif`;
 
             const cameraFontSize =
                 Math.max(
@@ -795,7 +949,7 @@ function redrawCard() {
                             bottomMargin * 0.13
                         )
                     )
-                }px "${selectedFont}"`;
+                }px "Segoe UI", "Yu Gothic UI", "Meiryo", sans-serif`;
 
             ctx.fillText(
                 photoInfo,
@@ -862,7 +1016,7 @@ function redrawCard() {
                 Math.round(
                     infoHeight * 0.18
                 )
-            }px "${selectedFont}"`;
+            }px "Segoe UI", "Yu Gothic UI", "Meiryo", sans-serif`;
 
         const cameraFontSize =
             Math.round(
@@ -892,7 +1046,7 @@ function redrawCard() {
                 Math.round(
                     infoHeight * 0.12
                 )
-            }px "${selectedFont}"`;
+            }px "Segoe UI", "Yu Gothic UI", "Meiryo", sans-serif`;
 
         ctx.fillText(
             photoInfo,
