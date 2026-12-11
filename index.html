@@ -54,8 +54,15 @@ select {
     justify-content: center;
 }
 
-.checkbox-row input {
-    margin: 0 6px 0 0;
+.checkbox-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    cursor: pointer;
+}
+
+.checkbox-label input {
+    margin: 0;
 }
 
 @media (max-width: 600px) {
@@ -69,6 +76,11 @@ select {
     .control-row {
         width: min(320px, 90vw);
         justify-content: space-between;
+    }
+
+    .checkbox-row {
+        width: auto;
+        justify-content: center;
     }
 
     .control-row select {
@@ -224,8 +236,8 @@ button:hover {
     </div>
 
     <div class="control-row checkbox-row">
-        <input type="checkbox" id="shotOnCheck">
-        <label for="shotOnCheck">
+        <label class="checkbox-label" for="shotOnCheck">
+            <input type="checkbox" id="shotOnCheck">
             Shot Onを表示
         </label>
     </div>
