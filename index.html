@@ -188,6 +188,16 @@ button:hover {
     background: #005fa3;
 }
 
+.download-row {
+    display: flex;
+    justify-content: center;
+    gap: 8px;
+}
+
+.download-row button {
+    margin-top: 12px;
+}
+
 </style>
 </head>
 <body>
@@ -245,9 +255,14 @@ button:hover {
     <canvas id="canvas"></canvas>
 </div>
 
-<button id="downloadBtn">
-    PNG保存
-</button>
+<div class="download-row">
+    <button id="downloadBtn">
+        PNG保存
+    </button>
+    <button id="downloadJpegBtn">
+        JPEG保存
+    </button>
+</div>
 
 <script>
 
@@ -1058,18 +1073,54 @@ function redrawCard() {
 }
 
 
-// PNG保存
+// 保存
 
-document
-.getElementById("downloadBtn")
-.addEventListener(
-    "click",
-    () => {
+const downloadCard =
+    (format) => {
         if (!cachedImage) {
             return;
         }
 
-        canvas.toBlob(
+        const isJpeg =
+            format === "jpeg";
+        const mimeType =
+            isJpeg
+                ? "image/jpeg"
+                : "image/png";
+        const extension =
+            isJpeg
+                ? "jpg"
+                : "png";
+        let sourceCanvas =
+            canvas;
+
+        if (isJpeg) {
+            sourceCanvas =
+                document.createElement("canvas");
+            sourceCanvas.width =
+                canvas.width;
+            sourceCanvas.height =
+                canvas.height;
+
+            const jpegContext =
+                sourceCanvas.getContext("2d");
+
+            jpegContext.fillStyle =
+                "#ffffff";
+            jpegContext.fillRect(
+                0,
+                0,
+                sourceCanvas.width,
+                sourceCanvas.height
+            );
+            jpegContext.drawImage(
+                canvas,
+                0,
+                0
+            );
+        }
+
+        sourceCanvas.toBlob(
             (blob) => {
                 if (!blob) {
                     return;
@@ -1091,7 +1142,7 @@ document
                 }
 
                 link.download =
-                    `${baseName}_photocard.png`;
+                    `${baseName}_photocard.${extension}`;
 
                 link.href =
                     URL.createObjectURL(blob);
@@ -1105,9 +1156,25 @@ document
                     1000
                 );
             },
-            "image/png"
+            mimeType,
+            isJpeg
+                ? 0.92
+                : undefined
         );
-    }
+    };
+
+document
+.getElementById("downloadBtn")
+.addEventListener(
+    "click",
+    () => downloadCard("png")
+);
+
+document
+.getElementById("downloadJpegBtn")
+.addEventListener(
+    "click",
+    () => downloadCard("jpeg")
 );
 
 </script>
